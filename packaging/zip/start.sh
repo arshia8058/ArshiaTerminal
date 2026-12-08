@@ -58,7 +58,7 @@ download() { # $1 url, $2 output file
     say "wget could not download $1 (no internet, or missing CA certificates?)"; return 1
   fi
   for py in python3 python; do
-    if command -v "$py" >/dev/null 2>&1; then
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import urllib.request, ssl' >/dev/null 2>&1; then
       "$py" - "$1" "$2" <<'PY' && return 0
 import sys, urllib.request, shutil
 with urllib.request.urlopen(sys.argv[1], timeout=60) as r, open(sys.argv[2], 'wb') as f:

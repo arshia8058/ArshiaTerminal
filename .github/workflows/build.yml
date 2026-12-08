@@ -115,7 +115,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        name: [ubuntu-20.04-curl-no-node, debian-11-wget-no-node, ubuntu-24.04-python-no-node, ubuntu-22.04-bare, altare-node20, alpine-musl]
+        name: [ubuntu-20.04-curl-no-node, debian-12-wget-no-node, ubuntu-24.04-python-no-node, ubuntu-22.04-bare, altare-node20, alpine-musl]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -144,8 +144,8 @@ jobs:
           }
           case "${{ matrix.name }}" in
             ubuntu-20.04-curl-no-node)   vps ubuntu:20.04 "curl ca-certificates" ;;
-            debian-11-wget-no-node)      vps debian:11 "wget ca-certificates" ;;
-            ubuntu-24.04-python-no-node) vps ubuntu:24.04 "python3-minimal ca-certificates" ;;
+            debian-12-wget-no-node)      vps debian:12 "wget ca-certificates" ;;
+            ubuntu-24.04-python-no-node) vps ubuntu:24.04 "python3 ca-certificates" ;;
             ubuntu-22.04-bare)
               # No curl/wget/python/node at all: start.sh must fail with a clear message, not hang or crash.
               set +e; OUT=$($RUN ubuntu:22.04 sh /app/start.sh --version 2>&1); RC=$?; set -e
