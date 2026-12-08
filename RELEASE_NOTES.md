@@ -10,7 +10,7 @@ A genuine Linux terminal in your browser: upload one file to your server, run it
 ### Highlights
 - Real PTY shell (node-pty + xterm.js), bash with POSIX sh fallback, colours, resize, Tab, Ctrl+C/D, multiple sessions, reconnect after refresh.
 - Root mode only when actually running as UID 0 (clearly flagged); otherwise the user's own permissions. No privilege escalation.
-- Automatic Cloudflare Quick Tunnel; official cloudflared downloaded and SHA-256 verified; URL shown only after end-to-end verification; automatic restart.
+- Automatic Cloudflare Quick Tunnel over HTTP/2 (TCP) by default; latest official cloudflared downloaded next to the app and SHA-256 verified; URL shown only after end-to-end verification; automatic restart.
 - Random 24-char password, scrypt, secure cookies, session expiry, brute-force lockout, Origin checks, strict CSP.
 - Startup diagnostics that report exactly why a host can't provide a terminal instead of faking one.
 - Dark, mobile-first UI with status panel and extra keys.

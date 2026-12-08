@@ -45,6 +45,7 @@ class QuickTunnel extends EventEmitter {
     // which works on hosts that block outbound UDP (QUIC).
     const proto = this.protocol === 'auto' && this.failuresInRow >= 2 ? 'http2' : this.protocol;
     const args = ['tunnel', '--no-autoupdate', '--protocol', proto, '--url', `http://127.0.0.1:${this.port}`];
+    log.info(`Starting cloudflared (protocol ${proto})...`);
     log.debug(`spawning ${this.bin} ${args.join(' ')}`);
     let proc;
     try {

@@ -110,7 +110,7 @@ Console commands (type into the panel's command box): `status`, `url`, `rotate-p
 Alternative: upload `ArshiaTerminal-linux-x64`, set permissions to **755** in the file manager, and create an `index.js` containing
 `require('child_process').spawn('./ArshiaTerminal-linux-x64', { stdio: 'inherit' }).on('exit', (c) => process.exit(c));`.
 
-What we measured on a real Altare free Node.js app (Singapore, 2026-12-08) — see [Testing status](#testing-status) for what was and wasn't run there:
+Environment measured on a real Altare free Node.js app (Singapore, 2026-12-08) — see [Testing status](#testing-status) for the full run there:
 Node 20.20.2, x86_64, Debian 12 (glibc 2.36), UID 988 with no `/etc/passwd` entry (handled), `/dev/ptmx` + `/dev/pts` present,
 `bash`/`sh` present, executing files allowed in `/home/container` and `/tmp` (a 100 MB tmpfs — ArshiaTerminal stores `cloudflared` next to the app instead),
 loopback port binding allowed, outbound DNS/HTTPS and Cloudflare edge port 7844 reachable.
@@ -122,7 +122,7 @@ loopback port binding allowed, outbound DNS/HTTPS and Cloudflare edge port 7844 
   --port <n>              Local port (default 7681, falls back to a free port if busy)
   --host <addr>           Bind address (default 127.0.0.1: only reachable through the tunnel)
   --no-tunnel             Don't start the tunnel (local/LAN use; combine with --host 0.0.0.0)
-  --tunnel-protocol <p>   auto | http2 | quic (default auto; falls back to http2 after 2 failures)
+  --tunnel-protocol <p>   http2 | quic | auto (default http2: TCP 443, works where UDP is blocked)
   --shell <path>          Shell to run (default: bash, then sh/dash/ash/busybox)
   --max-sessions <n>      Concurrent terminals (default 4)
   --session-hours <n>     Login lifetime (default 12 h; idle timeout 2 h)
@@ -159,8 +159,8 @@ It never calls `sudo`, `su`, setuid helpers or capabilities, and never reports r
 
 [Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) give a free random `*.trycloudflare.com` HTTPS address without an account, token or domain. ArshiaTerminal:
 
-1. Uses `cloudflared` from `ARSHIA_CLOUDFLARED` or `PATH`, a previously downloaded copy, or downloads the latest official release from `github.com/cloudflare/cloudflared` for your CPU (amd64/arm64). The SHA-256 must match **both** the checksum in Cloudflare's release notes and GitHub's asset digest; if the GitHub API is unreachable, a pinned release (2026.12.0) with built-in checksums is used. A mismatch aborts — an unverified binary is never run.
-2. Runs `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>` (the web server listens on loopback only).
+1. Uses `cloudflared` from `ARSHIA_CLOUDFLARED` or `PATH`, a previously downloaded copy, or downloads the **latest** official `cloudflared-linux-amd64`/`arm64` from `github.com/cloudflare/cloudflared/releases` (the same file as `releases/latest/download/…`, resolved without the rate-limited API). It is stored in a writable folder next to the program (`.arshiaterminal/bin/`, never `/usr/local/bin`) and made executable. Its SHA-256 must match Cloudflare's published checksum (release notes, cross-checked with GitHub's asset digest when the API is reachable); if that can't be fetched, a pinned release (2026.12.0) with built-in checksums is used. A mismatch aborts — an unverified binary is never run.
+2. Runs `cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:<port>` and reads the `trycloudflare.com` URL from its log. **HTTP/2 over TCP 443 is the default** because QUIC (UDP 7844) is often blocked on panel hosts such as Altare; override with `--tunnel-protocol quic|auto` or `ARSHIA_TUNNEL_PROTOCOL`. The web server listens on loopback only.
 3. Reads the assigned URL, then requests a secret random path through the public URL; only when that request reaches this process is the tunnel reported **ONLINE**.
 4. Re-checks every 60 s; after 3 failed checks, or if `cloudflared` exits, it restarts it with exponential back-off (longer if Cloudflare rate-limits). **A restart gives a new URL**, which is printed to the console.
 5. On exit (Ctrl+C, SIGTERM, `stop`) it terminates `cloudflared` and every shell.
@@ -224,7 +224,7 @@ Everything marked *tested* was executed against the real program (no mocks). Tes
 
 **Partially tested**
 
-- **Altare**: environment capabilities were probed on a real Altare free Node.js app (results above), and the Altare image is emulated in CI. Results of running the release itself on Altare are recorded in the release notes.
+- **Altare** (real free Node.js app, Singapore, 2026-12-08): `ArshiaTerminal-node.js` uploaded as `index.js` started with the stock startup command, passed diagnostics, downloaded and SHA-256-verified cloudflared (pinned fallback, because Altare's shared IP got HTTP 403 from the GitHub API), announced a verified `trycloudflare.com` URL, accepted the password over the public URL and gave a real `bash` on `/dev/pts/1` as UID 988 (user mode); `status` and `stop` console commands worked. *Partial* because that run used the build from the commit just before v1.0.0; the final file only changes the tunnel defaults (HTTP/2, latest-release lookup without the API) and was verified locally and in CI, including the Altare-like container — not re-run on Altare itself.
 - Mobile: Chromium mobile emulation only — not a physical Android/iOS device.
 - Resource usage: memory measured (≈ 50 MB RSS, binary, 2 shells; ≈ 15 MB for the JS file on an existing Node.js); no long-running load test.
 
@@ -242,7 +242,7 @@ Everything marked *tested* was executed against the real program (no mocks). Tes
 | `PTY devices: FAIL` / `PTY session: FAIL` | The host doesn't provide pseudo-terminals (`/dev/ptmx`/`/dev/pts` missing or blocked). ArshiaTerminal deliberately refuses to fake a terminal; use another host or ask the provider. |
 | `No embedded pty.node for linux-…` | Unsupported platform (only x64/arm64, glibc/musl). |
 | `GLIBC_2.xx not found` | The standalone binary needs glibc ≥ 2.28. Use `ArshiaTerminal-node.js` with a Node.js you have. |
-| Tunnel stays OFFLINE | Run `--diagnose`. Outbound HTTPS (443) to `api.trycloudflare.com` and port 7844 to the Cloudflare edge must be allowed. Try `--tunnel-protocol http2` if UDP is blocked. A `429` means Cloudflare is rate-limiting Quick Tunnels from your IP — it retries with back-off. |
+| Tunnel stays OFFLINE | Run `--diagnose`. Outbound TCP 443 to `api.trycloudflare.com` and to the Cloudflare edge (port 7844 TCP for HTTP/2, the default) must be allowed. A `429` means Cloudflare is rate-limiting Quick Tunnels from your IP — it retries with back-off. |
 | `cloudflared checksum mismatch` | The download was corrupted or tampered with; it was not executed. Retry, or install cloudflared yourself and set `ARSHIA_CLOUDFLARED`. |
 | URL changed | Quick Tunnels get a new address whenever cloudflared restarts. The new URL is printed; type `url` in the console to see it. |
 | "Too many failed attempts" | Wait for the lockout (shown in seconds) or restart the program. |

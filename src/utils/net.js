@@ -9,12 +9,12 @@ const { NAME, VERSION } = require('../version');
 
 const UA = `${NAME}/${VERSION}`;
 
-function request(url, { timeout = 15000, maxRedirects = 5, headers = {}, lookup } = {}) {
+function request(url, { timeout = 15000, maxRedirects = 5, headers = {}, lookup, follow = true } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     if (u.protocol !== 'https:') return reject(new Error(`Refusing non-HTTPS URL: ${url}`));
     const req = https.get(u, { headers: { 'User-Agent': UA, ...headers }, timeout, lookup }, (res) => {
-      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+      if (follow && [301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         if (maxRedirects <= 0) return reject(new Error('Too many redirects'));
         return resolve(request(new URL(res.headers.location, u).toString(), { timeout, maxRedirects: maxRedirects - 1, headers, lookup }));

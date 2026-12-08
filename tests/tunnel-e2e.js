@@ -54,7 +54,9 @@ async function driveShell(url, password) {
   check('login through tunnel', r.status === 200, `HTTP ${r.status}`);
   check('session cookie is Secure over HTTPS', /;\s*Secure/.test(sc) && /HttpOnly/.test(sc));
   const cookie = sc.split(';')[0];
-  const out = await new Promise((resolve) => {
+  let out = '';
+  for (let i = 0; i < 10; i++) {
+  out = await new Promise((resolve) => {
     const ws = new WebSocket(`wss://${host}/ws?id=new&cols=90&rows=25`, { headers: { Origin: url, Cookie: cookie }, lookup: fallbackLookup });
     let buf = '';
     const t = setTimeout(() => { ws.terminate(); resolve(buf); }, 20000);
@@ -65,6 +67,9 @@ async function driveShell(url, password) {
     });
     ws.on('error', (e) => { clearTimeout(t); resolve(`ERROR ${e.message}`); });
   });
+  if (!/ENOTFOUND|EAI_AGAIN/.test(out)) break; // fresh hostnames can take a moment to resolve locally
+  await sleep(3000);
+  }
   const m = out.match(/TUNNEL_OK uid=(\d+) (\S+)/);
   check('real shell command executed over WSS through Cloudflare', !!m, m ? `uid ${m[1]} ${m[2]}` : out.slice(-200));
 }

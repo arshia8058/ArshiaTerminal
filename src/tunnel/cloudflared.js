@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { which, isExecutable } = require('../system/detect');
-const { getText, download } = require('../utils/net');
+const { getText, download, request } = require('../utils/net');
 const log = require('../utils/log');
 
 // Pinned fallback release. SHA-256 values copied from the official release notes of
@@ -35,22 +35,44 @@ function versionOf(bin) {
   }
 }
 
-// Resolve the latest release and its official checksum. Two independent official sources:
-// the "digest" field GitHub computes for each asset, and the checksum list in the notes.
+// Resolve the latest release the same way `releases/latest/download/...` does (GitHub's
+// redirect, no API rate limit), then find its official SHA-256 from Cloudflare's release notes.
+async function latestTag() {
+  const res = await request('https://github.com/cloudflare/cloudflared/releases/latest', { follow: false, timeout: 15000 });
+  res.resume();
+  const m = String(res.headers.location || '').match(/\/releases\/tag\/([\w.-]+)$/);
+  if (!m) throw new Error(`could not determine latest cloudflared release (HTTP ${res.statusCode})`);
+  return m[1];
+}
+
+async function officialChecksum(tag, asset) {
+  const re = new RegExp(`${asset}:\\s*([a-f0-9]{64})(?![a-f0-9])`);
+  // 1) GitHub API: release notes + the asset digest GitHub computes (two independent sources).
+  try {
+    const res = await getText(`https://api.github.com/repos/cloudflare/cloudflared/releases/tags/${tag}`, { headers: { Accept: 'application/vnd.github+json' }, timeout: 15000 });
+    if (res.status === 200) {
+      const rel = JSON.parse(res.body);
+      const n = (rel.body || '').match(re);
+      const a = (rel.assets || []).find((x) => x.name === asset);
+      const digest = a && typeof a.digest === 'string' && a.digest.startsWith('sha256:') ? a.digest.slice(7) : null;
+      if (n && digest && n[1] !== digest) throw new Error('checksum in release notes does not match GitHub asset digest');
+      if (n || digest) return n ? n[1] : digest;
+    }
+  } catch (e) {
+    if (/does not match/.test(e.message)) throw e;
+  }
+  // 2) API unavailable (shared hosts often hit its rate limit): read the notes from the release page.
+  const page = await getText(`https://github.com/cloudflare/cloudflared/releases/tag/${tag}`, { timeout: 20000, maxBytes: 8 * 1024 * 1024 });
+  const m = page.status === 200 && page.body.match(re);
+  if (!m) throw new Error(`no published checksum for ${asset} in release ${tag}`);
+  return m[1];
+}
+
 async function latestRelease(arch) {
   const asset = `cloudflared-linux-${arch}`;
-  const res = await getText('https://api.github.com/repos/cloudflare/cloudflared/releases/latest', {
-    headers: { Accept: 'application/vnd.github+json' }, timeout: 15000,
-  });
-  if (res.status !== 200) throw new Error(`GitHub API answered HTTP ${res.status}`);
-  const rel = JSON.parse(res.body);
-  const m = (rel.body || '').match(new RegExp(`^${asset}:\\s*([a-f0-9]{64})\\s*$`, 'm'));
-  const a = (rel.assets || []).find((x) => x.name === asset);
-  const digest = a && typeof a.digest === 'string' && a.digest.startsWith('sha256:') ? a.digest.slice(7) : null;
-  const notes = m ? m[1] : null;
-  if (!notes && !digest) throw new Error('latest release has no published checksum for this asset');
-  if (notes && digest && notes !== digest) throw new Error('checksum in release notes does not match GitHub asset digest');
-  return { version: rel.tag_name, sha256: notes || digest, url: `https://github.com/cloudflare/cloudflared/releases/download/${rel.tag_name}/${asset}` };
+  const tag = await latestTag();
+  const sha256 = tag === PINNED.version ? PINNED.sha256[arch] : await officialChecksum(tag, asset);
+  return { version: tag, sha256, url: `https://github.com/cloudflare/cloudflared/releases/download/${tag}/${asset}` };
 }
 
 async function fetchAndVerify(dest, rel) {
@@ -117,4 +139,4 @@ async function ensureCloudflared({ dataDir, explicitPath }) {
   return { path: dest, version: v.version, source: 'downloaded' };
 }
 
-module.exports = { ensureCloudflared, versionOf, PINNED, cfArch };
+module.exports = { ensureCloudflared, versionOf, PINNED, cfArch, latestTag, officialChecksum, latestRelease };

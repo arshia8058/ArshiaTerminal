@@ -11,7 +11,8 @@ Options:
   --port <n>              Local port for the web server (default 7681, falls back to a free port)
   --host <addr>           Bind address (default 127.0.0.1 - only reachable through the tunnel)
   --no-tunnel             Do not start Cloudflare Quick Tunnel (local/LAN use only)
-  --tunnel-protocol <p>   cloudflared protocol: auto | http2 | quic (default auto)
+  --tunnel-protocol <p>   cloudflared protocol: http2 | quic | auto (default http2 = TCP 443,
+                          works where UDP/QUIC is blocked)
   --shell <path>          Shell to run (default: bash, falling back to sh)
   --max-sessions <n>      Maximum concurrent terminal sessions (default 4)
   --session-hours <n>     Login session lifetime in hours (default 12)
@@ -34,7 +35,7 @@ function parse(argv, env) {
     portExplicit: !!env.ARSHIA_PORT,
     host: env.ARSHIA_HOST || '127.0.0.1',
     tunnel: !(env.ARSHIA_NO_TUNNEL === '1' || env.ARSHIA_NO_TUNNEL === 'true'),
-    tunnelProtocol: env.ARSHIA_TUNNEL_PROTOCOL || 'auto',
+    tunnelProtocol: env.ARSHIA_TUNNEL_PROTOCOL || 'http2',
     shell: env.ARSHIA_SHELL || null,
     maxSessions: env.ARSHIA_MAX_SESSIONS ? Number(env.ARSHIA_MAX_SESSIONS) : 4,
     sessionHours: 12,
