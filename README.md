@@ -2,7 +2,7 @@
 
 <h1 align="center">ArshiaTerminal</h1>
 
-<p align="center"><b>A genuine Linux terminal in your browser — upload one file, run it, get an HTTPS link.</b><br>
+<p align="center"><b>A genuine Linux terminal in your browser — upload one ZIP, extract it, run it, get an HTTPS link.</b><br>
 Real PTY shell · Cloudflare Quick Tunnel · password login · mobile-friendly · no domain, no Docker, no relay server.</p>
 
 <p align="center">
@@ -15,7 +15,7 @@ Real PTY shell · Cloudflare Quick Tunnel · password login · mobile-friendly �
 ---
 
 ArshiaTerminal is a self-hosted web terminal inspired by [sshx](https://github.com/ekzhang/sshx), with a different deployment model:
-you put **one executable** on your own Linux server (or a Node.js host such as Altare), run it, and it prints a public
+you upload **one small ZIP** to your own Linux server (or a Node.js host such as Altare), extract it, run it, and it prints a public
 `https://….trycloudflare.com` URL. Open that URL on your phone or computer, enter the password from the console, and you
 are in a **real interactive shell on that server** — `bash` when available, POSIX `sh` otherwise. Nothing is simulated.
 
@@ -40,38 +40,41 @@ are in a **real interactive shell on that server** — `bash` when available, PO
 - **Multiple sessions & reconnect** — several terminals in tabs; refresh the page or lose the network and you re-attach to the *same* shell with its scrollback.
 - **Startup diagnostics** — checks process spawning, executable files, shells, `/dev/ptmx`, a real PTY round-trip, port binding and outbound network, and reports the exact limitation instead of starting a fake terminal.
 - **Mobile-first dark UI** — black/charcoal with neon-green accents, extra-keys bar (Esc, Tab, Ctrl, Alt, arrows, ^C) on touch devices, status panel with distro, kernel, architecture, user, mode, tunnel and terminal status.
-- **Lightweight** — ~50 MB RSS for the standalone binary with two shells open; one extra process (`cloudflared`); starts in well under a second.
+- **Lightweight** — a 0.3 MB download; one extra process (`cloudflared`); starts in well under a second once its one-time downloads are done.
 
-## Downloads
+## Download
 
-From the [latest release](https://github.com/arshia8058/ArshiaTerminal/releases/latest):
+From the [latest release](https://github.com/arshia8058/ArshiaTerminal/releases/latest) download **one file**: `ArshiaTerminal-vX.Y.Z.zip` (≈ 0.3 MB; `SHA256SUMS.txt` holds its checksum). It contains:
 
-| File | What it is | Needs |
-|---|---|---|
-| `ArshiaTerminal-linux-x64` | Standalone executable for x86_64 (Node.js runtime + app + PTY addon inside) | Linux x86_64, glibc ≥ 2.28 (Ubuntu 20.04+, Debian 10+) |
-| `ArshiaTerminal-linux-arm64` | Standalone executable for ARM64 / aarch64 | Linux ARM64, glibc ≥ 2.28 |
-| `ArshiaTerminal-node.js` | Single JavaScript file for **Node.js hosting panels** (Altare, Pterodactyl, …) — app, UI and PTY addons for x64/arm64 × glibc/musl embedded | Node.js ≥ 18 on Linux x64/arm64 (glibc or musl/Alpine) |
-| `SHA256SUMS.txt` | Checksums of the files above | — |
+| File | What it is |
+|---|---|
+| `index.js` | The whole app in one JavaScript file: server, web UI, and the `node-pty` terminal addon for x64/arm64 × glibc/musl. Nothing to `npm install`, no compiler. |
+| `package.json` | `npm start` / Node.js hosting panels. No dependencies. |
+| `start.sh` | Launcher for a plain Linux server. Uses Node.js ≥ 18 if installed; otherwise downloads the official Node.js LTS for your CPU from nodejs.org into `./runtime`, verifies it against `SHASUMS256.txt`, and runs the app. No root, no apt. |
+| `QUICKSTART.txt` | These steps in short. |
 
-Neither option needs npm, a compiler or internet access to npm. Internet access *is* needed for the tunnel (and once to download `cloudflared` if it isn't installed).
+Everything else is installed automatically on the first start, in folders next to `index.js`: `cloudflared` (latest official build, SHA-256 verified) and the terminal addon in `.arshiaterminal/`, and Node.js in `runtime/` (only when `start.sh` had to fetch it). Internet access is needed for the tunnel and for these one-time downloads.
+
+> The ~100 MB standalone executables and the loose `ArshiaTerminal-node.js` of [v1.0.0](https://github.com/arshia8058/ArshiaTerminal/releases/tag/v1.0.0) are still available there; from v1.0.1 the ZIP replaces them (its `index.js` is the same single-file app).
 
 ## Quick start (for beginners)
 
-On your Linux server (SSH, VPS console, …):
+On your Linux server (Ubuntu/Debian VPS, x86_64 or ARM64 — Node.js is **not** required):
 
 ```bash
-# 1. Download (pick x64 or arm64 — `uname -m` says x86_64 or aarch64)
-curl -fLo ArshiaTerminal https://github.com/arshia8058/ArshiaTerminal/releases/latest/download/ArshiaTerminal-linux-x64
-# 2. Make it executable
-chmod +x ArshiaTerminal
-# 3. Run it
-./ArshiaTerminal
+# 1. Download the ZIP into a new folder
+mkdir arshiaterminal && cd arshiaterminal
+curl -fLO https://github.com/arshia8058/ArshiaTerminal/releases/download/v1.0.1/ArshiaTerminal-v1.0.1.zip
+# 2. Extract it (no unzip? use: python3 -m zipfile -e ArshiaTerminal-v1.0.1.zip .)
+unzip ArshiaTerminal-v1.0.1.zip
+# 3. Run it (first start downloads Node.js if needed, then cloudflared — both checksum-verified)
+sh start.sh
 ```
 
-You will see:
+If Node.js ≥ 18 is already installed, `node index.js` does the same. You will see:
 
 ```text
-ArshiaTerminal v1.0.0
+ArshiaTerminal v1.0.1
 
 Initializing application...
 Detecting Linux environment...
@@ -93,22 +96,19 @@ Tunnel: ONLINE
 
 4. Open the URL on any device, type the password, and you have a shell. Press **Ctrl+C** in the console to stop everything.
 
-> Tip: to keep it running after you close SSH, use `tmux`/`screen`, or `nohup ./ArshiaTerminal > arshia.log 2>&1 &` (the password is then in `arshia.log` — delete the file when done).
+> Tip: to keep it running after you close SSH, use `tmux`/`screen`, or `nohup sh start.sh > arshia.log 2>&1 &` (the password is then in `arshia.log` — delete the file when done).
 
 ## Altare deployment guide
 
-[Altare](https://altare.gg) Node.js apps run `node /home/container/<MAIN_FILE>` (default `index.js`) inside a Debian 12 container as an unprivileged user. Use the **JS file**:
+[Altare](https://altare.gg) Node.js apps run `node /home/container/<MAIN_FILE>` (default `index.js`) inside a Debian 12 container as an unprivileged user, after `npm install` when a `package.json` exists. The ZIP is made for exactly this:
 
 1. Create a **Node.js** app (the free tier is enough).
-2. Download `ArshiaTerminal-node.js` from the release and **upload it in Files**, renamed to **`index.js`** (or keep the name and set the *Main file* startup variable to `ArshiaTerminal-node.js`).
-3. Make sure there is **no `package.json`** in the app folder (the startup command would run `npm install`; it's harmless but slow).
-4. Press **Start**. The console shows the diagnostics, then `Terminal is ready!`, the URL and the password.
+2. In **Files**, upload `ArshiaTerminal-v1.0.1.zip`, then use **Unarchive / Extract** on it in `/home/container`. `index.js`, `package.json`, `start.sh` and `QUICKSTART.txt` must end up directly in `/home/container` (not in a sub-folder). You can delete the ZIP afterwards.
+3. In **Startup**, keep the main file / `MAIN_FILE` = **`index.js`** (the default).
+4. Press **Start**. `npm install` finishes instantly (there are no dependencies), then the console shows the diagnostics, `Terminal is ready!`, the URL and the password. `cloudflared` is downloaded and verified into `/home/container/.arshiaterminal/` on the first start.
 5. Open the URL and log in. The terminal runs as the container's user (non-root) in `/home/container`.
 
-Console commands (type into the panel's command box): `status`, `url`, `rotate-password`, `restart-tunnel`, `stop`.
-
-Alternative: upload `ArshiaTerminal-linux-x64`, set permissions to **755** in the file manager, and create an `index.js` containing
-`require('child_process').spawn('./ArshiaTerminal-linux-x64', { stdio: 'inherit' }).on('exit', (c) => process.exit(c));`.
+Console commands (type into the panel's command box): `status`, `url`, `rotate-password`, `restart-tunnel`, `stop`. The same steps work on other Pterodactyl/Pelican Node.js eggs.
 
 Environment measured on a real Altare free Node.js app (Singapore, 2026-12-08) — see [Testing status](#testing-status) for the full run there:
 Node 20.20.2, x86_64, Debian 12 (glibc 2.36), UID 988 with no `/etc/passwd` entry (handled), `/dev/ptmx` + `/dev/pts` present,
@@ -118,7 +118,7 @@ loopback port binding allowed, outbound DNS/HTTPS and Cloudflare edge port 7844 
 ## Startup options
 
 ```text
-./ArshiaTerminal [options]
+sh start.sh [options]      (or: node index.js [options])
   --port <n>              Local port (default 7681, falls back to a free port if busy)
   --host <addr>           Bind address (default 127.0.0.1: only reachable through the tunnel)
   --no-tunnel             Don't start the tunnel (local/LAN use; combine with --host 0.0.0.0)
@@ -188,25 +188,25 @@ tests/                     e2e.js, tunnel-e2e.js, ui.playwright.js
 
 The tunnel layer is isolated in `src/tunnel/`, so named tunnels with custom domains can be added later without touching the terminal or auth code.
 
-### How the standalone executable is built (and the native-addon problem)
+### How the single-file app is built (and the native-addon problem)
 
-`node-pty` contains a C++ addon (`pty.node`) that packaging tools can't simply bundle. ArshiaTerminal handles it explicitly:
+`node-pty` contains a C++ addon (`pty.node`) that bundlers can't simply include. ArshiaTerminal handles it explicitly:
 
 1. CI compiles `pty.node` in **Debian 11 (glibc 2.31)** and **Alpine (musl)** containers on x86_64 and ARM64 runners — old glibc keeps the binary portable.
-2. `esbuild` bundles the app, `ws`, node-pty's JS and the web UI into one file, and embeds all four `pty.node` builds (base64).
+2. `esbuild` bundles the app, `ws`, node-pty's JS and the web UI into one file (`index.js`), and embeds all four `pty.node` builds (base64).
 3. At runtime the matching addon is written to the data directory (next to the program, or `~/.cache/arshiaterminal`, or `/tmp`, whichever allows executing files) and loaded with `process.dlopen` — checksummed, re-used on later starts.
-4. The standalone binaries are an official **Node.js 22** binary (downloaded from nodejs.org, SHA-256 verified) with the bundle injected via [Node SEA](https://nodejs.org/api/single-executable-applications.html) + `postject`, then stripped.
+4. `scripts/build-zip.js` packs `index.js`, a dependency-free `package.json`, `start.sh` and `QUICKSTART.txt` into the release ZIP. (`scripts/build-sea.js` can still build a standalone Node SEA executable locally; it is no longer published.)
 
-Build locally (Linux, Node 22, C++ toolchain): `npm ci && node scripts/collect-native.js && npm run build:bundle && npm run build:sea`.
+Build locally (Linux, Node 22, C++ toolchain): `npm ci && node scripts/collect-native.js && npm run build` → `dist/ArshiaTerminal-v<version>.zip`.
 
 ## Supported systems
 
 | | Status |
 |---|---|
-| Ubuntu 22.04 / 24.04, x86_64 and ARM64 | Primary target — tested in CI (see below) |
-| Ubuntu 20.04, Debian 11/12, other glibc ≥ 2.28 distros | Standalone binary tested on Ubuntu 20.04 and Debian 11 containers in CI |
-| Alpine / musl | `ArshiaTerminal-node.js` (needs Node.js) — tested in CI; the standalone binaries are glibc-only |
-| Node.js hosting panels (Altare, Pterodactyl eggs) | `ArshiaTerminal-node.js` — see [Testing status](#testing-status) |
+| Ubuntu 22.04 / 24.04, x86_64 and ARM64 | Primary target — `node index.js` and `start.sh` tested in CI (see below) |
+| Ubuntu 20.04, Debian 11/12, other glibc ≥ 2.28 distros without Node.js | `start.sh` fetches Node.js LTS — tested in CI on Ubuntu 20.04, Debian 11 and Ubuntu 24.04 containers |
+| Alpine / musl | Needs Node.js ≥ 18 from the package manager (`apk add nodejs`; nodejs.org has no musl build) — `node index.js` and `start.sh` tested in CI |
+| Node.js hosting panels (Altare, Pterodactyl eggs) | ZIP extracted, `index.js` as main file — see [Testing status](#testing-status) |
 | 32-bit, macOS, Windows | Not supported |
 
 ## Testing status
@@ -220,13 +220,13 @@ Everything marked *tested* was executed against the real program (no mocks). Tes
 - Security: unauthenticated / forged-cookie / cross-origin WebSockets rejected, login without/with foreign Origin rejected, brute-force lockout (HTTP 429), no directory listing, path traversal, CSP without violations, password absent from served files and shell environment.
 - **Real Cloudflare Quick Tunnel**: download + SHA-256 verification of cloudflared, URL announced only after verification, login + shell over HTTPS/WSS through `trycloudflare.com`, Secure cookie + HSTS over the tunnel, anonymous WSS rejected through the tunnel, `cloudflared` killed → automatic restart with a new working URL, `cloudflared` terminated on shutdown — `tests/tunnel-e2e.js`.
 - **Browser** (Playwright/Chromium, desktop and Pixel 7 emulation), locally and through a live tunnel: login, show/hide password, wrong-password error, typing, colours, status panel, resize, refresh → same session, tabs, logout, mobile extra keys (^C, Ctrl modifier) — `tests/ui.playwright.js`.
-- Environments: Debian 13 ARM64 (development sandbox, root + non-root, source/bundle/binary); GitHub Actions: Ubuntu 22.04 & 24.04 on x86_64 and ARM64 (binary + bundle, root + non-root), Ubuntu 20.04 & Debian 11 containers (binary, no Node.js installed), Altare-like container (Pelican `yolks:nodejs_20`, random UID without passwd entry, bundle), Alpine/musl without bash (bundle, POSIX `sh` fallback), tunnel + browser tests on x86_64 and ARM64.
+- Environments (v1.0.1, everything run from the **extracted release ZIP**): Debian 13 ARM64 (development sandbox: `node index.js` and `start.sh`, root + non-root, `start.sh` Node.js download via curl, python3 and node fallbacks, checksum-mismatch refusal, real tunnel). GitHub Actions: Ubuntu 22.04 & 24.04 on x86_64 and ARM64 (`node index.js` on Node 20 and `start.sh` with system Node and with its own downloaded Node.js LTS, root + non-root); containers with **no Node.js** where `start.sh` downloads it as a non-root user with no passwd entry: Ubuntu 20.04 (curl), Debian 11 (wget only), Ubuntu 24.04 (python3 only), and a bare Ubuntu 22.04 with no download tool (must exit with a clear error); Altare/Pterodactyl egg image (Pelican `yolks:nodejs_20`, `npm install` then `node index.js`, random UID); Alpine/musl without bash (`node index.js` and `start.sh`); real tunnel + browser tests on x86_64 and ARM64 via `start.sh`.
 
 **Partially tested**
 
-- **Altare** (real free Node.js app, Singapore, 2026-12-08): `ArshiaTerminal-node.js` uploaded as `index.js` started with the stock startup command, passed diagnostics, downloaded and SHA-256-verified cloudflared (pinned fallback, because Altare's shared IP got HTTP 403 from the GitHub API), announced a verified `trycloudflare.com` URL, accepted the password over the public URL and gave a real `bash` on `/dev/pts/1` as UID 988 (user mode); `status` and `stop` console commands worked. *Partial* because that run used the build from the commit just before v1.0.0; the final file only changes the tunnel defaults (HTTP/2, latest-release lookup without the API) and was verified locally and in CI, including the Altare-like container — not re-run on Altare itself.
+- **Altare** (real free Node.js app, Singapore, 2026-12-08, v1.0.0-era build): `ArshiaTerminal-node.js` uploaded as `index.js` started with the stock startup command, passed diagnostics, downloaded and SHA-256-verified cloudflared (pinned fallback, because Altare's shared IP got HTTP 403 from the GitHub API), announced a verified `trycloudflare.com` URL, accepted the password over the public URL and gave a real `bash` on `/dev/pts/1` as UID 988 (user mode); `status` and `stop` console commands worked. *Partial* because that run used the build from the commit just before v1.0.0; the final file only changes the tunnel defaults (HTTP/2, latest-release lookup without the API) and was verified locally and in CI, including the Altare-like container — not re-run on Altare itself. The v1.0.1 ZIP flow (upload → extract → `index.js`) was **not** run on Altare; it is covered by the egg image in CI (same `npm install` + `node index.js` startup).
 - Mobile: Chromium mobile emulation only — not a physical Android/iOS device.
-- Resource usage: memory measured (≈ 50 MB RSS, binary, 2 shells; ≈ 15 MB for the JS file on an existing Node.js); no long-running load test.
+- Resource usage: memory measured (v1.0.0: ≈ 50 MB RSS for the standalone binary with 2 shells); no long-running load test.
 
 **Untested**
 
@@ -238,10 +238,12 @@ Everything marked *tested* was executed against the real program (no mocks). Tes
 
 | Symptom | Fix |
 |---|---|
-| `Permission denied` when starting | `chmod +x ArshiaTerminal` (on panels: set permissions to 755). If it still fails, the filesystem is `noexec` — move it elsewhere or use `ArshiaTerminal-node.js`. |
+| `Permission denied` when starting | Run it as `sh start.sh` (no execute bit needed). If Node.js or cloudflared can't execute, the folder is on a `noexec` filesystem — extract the ZIP somewhere else (e.g. your home folder). |
+| `No download tool found` / `could not download` (start.sh) | Install curl as root (`apt-get install -y curl ca-certificates`), or install Node.js ≥ 18 yourself and run `node index.js`. |
+| `index.js not found` / panel says `Cannot find module '/home/container/index.js'` | The ZIP was extracted into a sub-folder. Move its four files up into the app's root folder. |
 | `PTY devices: FAIL` / `PTY session: FAIL` | The host doesn't provide pseudo-terminals (`/dev/ptmx`/`/dev/pts` missing or blocked). ArshiaTerminal deliberately refuses to fake a terminal; use another host or ask the provider. |
 | `No embedded pty.node for linux-…` | Unsupported platform (only x64/arm64, glibc/musl). |
-| `GLIBC_2.xx not found` | The standalone binary needs glibc ≥ 2.28. Use `ArshiaTerminal-node.js` with a Node.js you have. |
+| `GLIBC_2.xx not found` / downloaded Node.js does not run | Official Node.js builds need glibc ≥ 2.28 (Ubuntu 20.04+, Debian 10+). On older systems install a Node.js ≥ 18 that works there and run `node index.js`. |
 | Tunnel stays OFFLINE | Run `--diagnose`. Outbound TCP 443 to `api.trycloudflare.com` and to the Cloudflare edge (port 7844 TCP for HTTP/2, the default) must be allowed. A `429` means Cloudflare is rate-limiting Quick Tunnels from your IP — it retries with back-off. |
 | `cloudflared checksum mismatch` | The download was corrupted or tampered with; it was not executed. Retry, or install cloudflared yourself and set `ARSHIA_CLOUDFLARED`. |
 | URL changed | Quick Tunnels get a new address whenever cloudflared restarts. The new URL is printed; type `url` in the console to see it. |
@@ -264,7 +266,7 @@ Everything marked *tested* was executed against the real program (no mocks). Tes
 - Quick Tunnel URLs change on every restart; no fixed address in v1.0 (custom domains are on the roadmap).
 - Passwords and sessions are in memory: restarting the program logs everyone out and generates a new password (unless `ARSHIA_PASSWORD` is set).
 - Terminals are shared by all logged-in browsers (single-user design; no per-user accounts).
-- The standalone binaries are ~100 MB because they contain the Node.js runtime.
+- On a server without Node.js the first `start.sh` run downloads ≈ 30 MB (Node.js) once; musl systems (Alpine) need Node.js from their package manager.
 - No file upload/download UI, no session recording, no 2FA yet.
 
 ## Roadmap

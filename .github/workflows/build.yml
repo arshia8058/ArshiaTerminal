@@ -37,14 +37,9 @@ jobs:
           if-no-files-found: error
 
   build:
-    name: package linux-${{ matrix.arch }}
+    name: package ZIP
     needs: natives
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - { runner: ubuntu-24.04, arch: x64 }
-          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -56,26 +51,23 @@ jobs:
           pattern: natives-*
           merge-multiple: true
           path: build/natives
-      - name: Build single-file JS bundle (all four native addons embedded)
+      - name: Build index.js (single JS file, all four node-pty addons embedded)
         env:
           REQUIRE_NATIVES: linux-x64-glibc,linux-arm64-glibc,linux-x64-musl,linux-arm64-musl
         run: node scripts/build-bundle.js
-      - name: Build standalone executable (official Node.js 22 + SEA)
+      - name: Build ArshiaTerminal-vX.Y.Z.zip (index.js, package.json, start.sh, QUICKSTART.txt)
+        run: node scripts/build-zip.js
+      - name: Self-test from the extracted ZIP
         run: |
-          NODE_BIN=$(scripts/fetch-node.sh build/node)
-          NODE_BINARY="$NODE_BIN" STRIP=1 node scripts/build-sea.js
-      - name: Self-test the executable
-        run: |
-          ./dist/ArshiaTerminal-linux-${{ matrix.arch }} --version
-          ./dist/ArshiaTerminal-linux-${{ matrix.arch }} --selftest
-          ./dist/ArshiaTerminal-linux-${{ matrix.arch }} --diagnose
-      - name: Remove bundle from the arm64 artifact (x64 job publishes it)
-        if: matrix.arch == 'arm64'
-        run: rm dist/ArshiaTerminal-node.js
+          APP=$(mktemp -d); unzip -q dist/ArshiaTerminal-v*.zip -d "$APP"; ls -la "$APP"
+          test "$(cd "$APP" && ls | sort | tr '\n' ' ')" = "QUICKSTART.txt index.js package.json start.sh "
+          node "$APP/index.js" --version
+          node "$APP/index.js" --selftest
+          node "$APP/index.js" --diagnose
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.arch }}
-          path: dist/*
+          name: zip
+          path: dist/ArshiaTerminal-v*.zip
           if-no-files-found: error
 
   test:
@@ -94,22 +86,26 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with:
-          pattern: dist-*
-          merge-multiple: true
+          name: zip
           path: dist
-      - name: Prepare
+      - name: Extract the ZIP
         run: |
-          chmod +x dist/ArshiaTerminal-linux-*
-          echo "BIN=$PWD/dist/ArshiaTerminal-linux-$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)" >> "$GITHUB_ENV"
-          grep PRETTY_NAME /etc/os-release; uname -m; id
-      - name: Standalone binary - user mode (non-root)
-        run: node tests/e2e.js "$BIN"
-      - name: Standalone binary - root mode (sudo)
-        run: sudo env EXPECT_ROOT=1 PATH="$PATH" node tests/e2e.js "$BIN"
-      - name: JS bundle on system Node.js 20 - user mode
-        run: node tests/e2e.js node dist/ArshiaTerminal-node.js
-      - name: JS bundle on system Node.js 20 - root mode
-        run: sudo env EXPECT_ROOT=1 PATH="$PATH" node tests/e2e.js "$(command -v node)" dist/ArshiaTerminal-node.js
+          APP="$RUNNER_TEMP/app"; mkdir -p "$APP"; unzip -q dist/ArshiaTerminal-v*.zip -d "$APP"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          grep PRETTY_NAME /etc/os-release; uname -m; id; node -v
+      - name: node index.js (system Node.js 20) - user mode
+        run: node tests/e2e.js node "$APP/index.js"
+      - name: node index.js (system Node.js 20) - root mode
+        run: sudo env EXPECT_ROOT=1 PATH="$PATH" node tests/e2e.js "$(command -v node)" "$APP/index.js"
+      - name: start.sh with the system Node.js - user mode
+        run: node tests/e2e.js sh "$APP/start.sh"
+      - name: start.sh downloading its own Node.js LTS (verified) - user mode
+        run: |
+          ARSHIA_FORCE_RUNTIME=1 sh "$APP/start.sh" --version
+          ls "$APP/runtime"
+          ARSHIA_FORCE_RUNTIME=1 node tests/e2e.js sh "$APP/start.sh"
+      - name: start.sh with the downloaded Node.js - root mode
+        run: sudo env EXPECT_ROOT=1 ARSHIA_FORCE_RUNTIME=1 PATH="$PATH" node tests/e2e.js sh "$APP/start.sh"
 
   containers:
     name: compat ${{ matrix.name }} (${{ matrix.runner }})
@@ -119,7 +115,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        name: [ubuntu-20.04-binary, debian-11-binary, altare-like-bundle, alpine-musl-bundle]
+        name: [ubuntu-20.04-curl-no-node, debian-11-wget-no-node, ubuntu-24.04-python-no-node, ubuntu-22.04-bare, altare-node20, alpine-musl]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -128,32 +124,42 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with:
-          pattern: dist-*
-          merge-multiple: true
+          name: zip
           path: dist
       - name: Run
         run: |
           set -e
-          chmod +x dist/ArshiaTerminal-linux-*
-          ARCH=$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)
           APP=$(mktemp -d); chmod 777 "$APP"
+          unzip -q dist/ArshiaTerminal-v*.zip -d "$APP"
           U="$(id -u):$(id -g)"
+          # Non-root user with no passwd entry, app folder mounted like an uploaded+extracted ZIP.
+          RUN="docker run --rm -i --network host --user $U -e HOME=/app -v $APP:/app -w /app"
+          vps() { # $1 base image, $2 packages a minimal VPS image would have (installed as root at image build)
+            printf 'FROM %s\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends %s && rm -rf /var/lib/apt/lists/*\n' "$1" "$2" | docker build -q -t vps - >/dev/null
+            docker run --rm vps sh -c '! command -v node && ! command -v nodejs' && echo "OK: no Node.js in the image"
+            # First run: start.sh downloads + verifies Node.js LTS into /app/runtime (as non-root, no apt).
+            $RUN vps sh /app/start.sh --version
+            ls "$APP/runtime"
+            node tests/e2e.js $RUN vps sh /app/start.sh
+          }
           case "${{ matrix.name }}" in
-            ubuntu-20.04-binary)
-              # Standalone binary in a bare Ubuntu 20.04 image: no Node.js, no npm, no compiler.
-              cp dist/ArshiaTerminal-linux-$ARCH "$APP/ArshiaTerminal"
-              node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/app -v "$APP:/app" -w /app ubuntu:20.04 /app/ArshiaTerminal ;;
-            debian-11-binary)
-              cp dist/ArshiaTerminal-linux-$ARCH "$APP/ArshiaTerminal"
-              node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/app -v "$APP:/app" -w /app debian:11 /app/ArshiaTerminal ;;
-            altare-like-bundle)
-              # Same image family as Altare's Node.js egg (Debian 12, Node 20), random UID with no passwd entry.
-              cp dist/ArshiaTerminal-node.js "$APP/index.js"
-              node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/home/container -v "$APP:/home/container" -w /home/container --entrypoint node ghcr.io/pelican-eggs/yolks:nodejs_20 /home/container/index.js ;;
-            alpine-musl-bundle)
-              # musl libc and NO bash: exercises the musl addon and the POSIX sh fallback.
-              cp dist/ArshiaTerminal-node.js "$APP/index.js"
-              EXPECT_NO_BASH=1 node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/app -v "$APP:/app" -w /app node:20-alpine node /app/index.js ;;
+            ubuntu-20.04-curl-no-node)   vps ubuntu:20.04 "curl ca-certificates" ;;
+            debian-11-wget-no-node)      vps debian:11 "wget ca-certificates" ;;
+            ubuntu-24.04-python-no-node) vps ubuntu:24.04 "python3-minimal ca-certificates" ;;
+            ubuntu-22.04-bare)
+              # No curl/wget/python/node at all: start.sh must fail with a clear message, not hang or crash.
+              set +e; OUT=$($RUN ubuntu:22.04 sh /app/start.sh --version 2>&1); RC=$?; set -e
+              echo "$OUT"; test $RC -ne 0; echo "$OUT" | grep -q "No download tool found" ;;
+            altare-node20)
+              # Altare / Pterodactyl Node.js egg: Debian 12 + Node 20, random UID; startup runs
+              # `npm install` (package.json present) and then `node /home/container/index.js`.
+              node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/home/container -v "$APP:/home/container" -w /home/container \
+                --entrypoint sh ghcr.io/pelican-eggs/yolks:nodejs_20 -c 'cd /home/container && npm install --no-audit --no-fund && exec node /home/container/index.js "$@"' sh
+              ls -la "$APP" ;;
+            alpine-musl)
+              # musl libc and NO bash: musl addon + POSIX sh fallback, via node index.js and via start.sh.
+              EXPECT_NO_BASH=1 node tests/e2e.js $RUN node:20-alpine node /app/index.js
+              EXPECT_NO_BASH=1 node tests/e2e.js $RUN node:20-alpine sh /app/start.sh ;;
           esac
 
   tunnel:
@@ -172,21 +178,18 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with:
-          pattern: dist-*
-          merge-multiple: true
+          name: zip
           path: dist
-      - name: Real Cloudflare Quick Tunnel end-to-end (HTTPS + WSS, kill/recover, cleanup)
+      - name: Real Cloudflare Quick Tunnel end-to-end from the ZIP (HTTPS + WSS, kill/recover, cleanup)
         run: |
-          chmod +x dist/ArshiaTerminal-linux-*
-          BIN=$PWD/dist/ArshiaTerminal-linux-$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)
-          for i in 1 2 3; do node tests/tunnel-e2e.js "$BIN" && exit 0; echo "retry $i (Cloudflare can rate-limit quick tunnels)"; sleep 30; done; exit 1
+          APP="$RUNNER_TEMP/app"; mkdir -p "$APP"; unzip -q dist/ArshiaTerminal-v*.zip -d "$APP"
+          for i in 1 2 3; do node tests/tunnel-e2e.js sh "$APP/start.sh" && exit 0; echo "retry $i (Cloudflare can rate-limit quick tunnels)"; sleep 30; done; exit 1
       - name: Browser UI test through the public tunnel URL (Playwright / Chromium)
         run: |
           mkdir -p /tmp/pw && (cd /tmp/pw && npm init -y >/dev/null && npm i playwright@1.65.2 --no-audit --no-fund >/dev/null)
           (cd /tmp/pw && npx playwright install --with-deps chromium >/dev/null)
-          BIN=$PWD/dist/ArshiaTerminal-linux-$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)
           mkdir -p shots
-          for i in 1 2 3; do NODE_PATH=/tmp/pw/node_modules UI_TUNNEL=1 SHOTS_DIR=shots node tests/ui.playwright.js "$BIN" && exit 0; sleep 30; done; exit 1
+          for i in 1 2 3; do NODE_PATH=/tmp/pw/node_modules UI_TUNNEL=1 SHOTS_DIR=shots node tests/ui.playwright.js sh "$RUNNER_TEMP/app/start.sh" && exit 0; sleep 30; done; exit 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -204,20 +207,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: dist-*
-          merge-multiple: true
+          name: zip
           path: dist
       - name: Checksums
         run: |
           cd dist
-          chmod +x ArshiaTerminal-linux-* ArshiaTerminal-node.js
-          sha256sum ArshiaTerminal-linux-x64 ArshiaTerminal-linux-arm64 ArshiaTerminal-node.js > SHA256SUMS.txt
+          test -f "ArshiaTerminal-${GITHUB_REF_NAME}.zip"
+          sha256sum "ArshiaTerminal-${GITHUB_REF_NAME}.zip" > SHA256SUMS.txt
           cat SHA256SUMS.txt; ls -la
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          { cat RELEASE_NOTES.md; echo; echo '### SHA-256 checksums'; echo '```'; cat dist/SHA256SUMS.txt; echo '```'; } > notes.md
+          { cat RELEASE_NOTES.md; echo; echo '### SHA-256 checksum'; echo '```'; cat dist/SHA256SUMS.txt; echo '```'; } > notes.md
           gh release create "$TAG" --title "ArshiaTerminal $TAG" --notes-file notes.md \
-            dist/ArshiaTerminal-linux-x64 dist/ArshiaTerminal-linux-arm64 dist/ArshiaTerminal-node.js dist/SHA256SUMS.txt
+            "dist/ArshiaTerminal-${TAG}.zip" dist/SHA256SUMS.txt

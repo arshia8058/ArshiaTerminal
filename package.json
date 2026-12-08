@@ -1,15 +1,15 @@
 {
   "name": "arshiaterminal",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Self-hosted web terminal: a genuine Linux PTY in your browser over a Cloudflare Quick Tunnel.",
   "main": "src/main.js",
   "bin": { "arshiaterminal": "src/main.js" },
   "scripts": {
     "start": "node src/main.js",
-    "build:assets": "node scripts/build-assets.js",
     "build:bundle": "node scripts/build-bundle.js",
     "build:sea": "node scripts/build-sea.js",
-    "build": "node scripts/build-assets.js && node scripts/build-bundle.js && node scripts/build-sea.js",
+    "build": "node scripts/build-bundle.js && node scripts/build-zip.js",
+    "build:zip": "node scripts/build-zip.js",
     "test": "node tests/run-all.js"
   },
   "engines": { "node": ">=18" },

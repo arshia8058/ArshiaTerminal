@@ -5,7 +5,7 @@ const { NAME, VERSION } = require('../version');
 const HELP = `${NAME} v${VERSION}
 A genuine Linux terminal in your browser, published through a Cloudflare Quick Tunnel.
 
-Usage: ArshiaTerminal [options]
+Usage: sh start.sh [options]   (or: node index.js [options])
 
 Options:
   --port <n>              Local port for the web server (default 7681, falls back to a free port)

@@ -1,0 +1,33 @@
+ArshiaTerminal v__VERSION__ - a real Linux terminal in your browser
+https://github.com/arshia8058/ArshiaTerminal
+
+Files in this ZIP
+  index.js        the whole app (web UI, terminal addon for x64/arm64, glibc/musl built in)
+  package.json    "npm start" / Node.js hosting panels (no dependencies, nothing to install)
+  start.sh        launcher for a plain Linux server; gets Node.js by itself if it is missing
+  QUICKSTART.txt  this file
+
+Everything else is set up automatically on the first start, in folders next to index.js:
+  .arshiaterminal/  cloudflared (latest official build, SHA-256 verified) + terminal addon
+  runtime/          official Node.js LTS from nodejs.org (start.sh only, only if Node.js >= 18 is missing)
+
+A) Node.js hosting panel (Altare, Pterodactyl, ...)
+  1. Files: upload ArshiaTerminal-v__VERSION__.zip, then Unarchive/Extract it in /home/container
+     (index.js must end up directly in /home/container, not in a sub-folder).
+  2. Startup: main file / MAIN_FILE = index.js (the default).
+  3. Start. Wait for "Terminal is ready!" and copy the URL and Password from the console.
+
+B) Ubuntu / Debian VPS (x86_64 or ARM64; Node.js not required, root not required)
+     mkdir arshiaterminal && cd arshiaterminal
+     curl -fLO https://github.com/arshia8058/ArshiaTerminal/releases/download/v__VERSION__/ArshiaTerminal-v__VERSION__.zip
+     unzip ArshiaTerminal-v__VERSION__.zip      # no unzip?  python3 -m zipfile -e ArshiaTerminal-v__VERSION__.zip .
+     sh start.sh
+   (If Node.js >= 18 is already installed, "node index.js" works too.)
+
+Then open the URL on any device and log in with the password. Ctrl+C (or "stop" in a panel
+console) stops everything. Console commands: status, url, rotate-password, restart-tunnel, stop.
+Options: sh start.sh --help    (e.g. --port 8080, --no-tunnel, --tunnel-protocol quic)
+
+WARNING: anyone with the URL and the password gets a full shell on this server, with the
+permissions of the user that started it (root if you start it as root). Keep the password
+secret and stop the program when you do not need it.
