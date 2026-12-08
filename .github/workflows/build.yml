@@ -1,0 +1,223 @@
+name: Build, test and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  natives:
+    name: node-pty ${{ matrix.libc }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        libc: [glibc, musl]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile node-pty in a ${{ matrix.libc }} container (Debian 11 / Alpine)
+        run: scripts/build-native-docker.sh ${{ matrix.libc }}
+      - name: Check glibc symbol requirements
+        if: matrix.libc == 'glibc'
+        run: objdump -T build/natives/*.node | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: natives-${{ matrix.runner }}-${{ matrix.libc }}
+          path: build/natives/*.node
+          if-no-files-found: error
+
+  build:
+    name: package linux-${{ matrix.arch }}
+    needs: natives
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: natives-*
+          merge-multiple: true
+          path: build/natives
+      - name: Build single-file JS bundle (all four native addons embedded)
+        env:
+          REQUIRE_NATIVES: linux-x64-glibc,linux-arm64-glibc,linux-x64-musl,linux-arm64-musl
+        run: node scripts/build-bundle.js
+      - name: Build standalone executable (official Node.js 22 + SEA)
+        run: |
+          NODE_BIN=$(scripts/fetch-node.sh build/node)
+          NODE_BINARY="$NODE_BIN" STRIP=1 node scripts/build-sea.js
+      - name: Self-test the executable
+        run: |
+          ./dist/ArshiaTerminal-linux-${{ matrix.arch }} --version
+          ./dist/ArshiaTerminal-linux-${{ matrix.arch }} --selftest
+          ./dist/ArshiaTerminal-linux-${{ matrix.arch }} --diagnose
+      - name: Remove bundle from the arm64 artifact (x64 job publishes it)
+        if: matrix.arch == 'arm64'
+        run: rm dist/ArshiaTerminal-node.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  test:
+    name: e2e ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Prepare
+        run: |
+          chmod +x dist/ArshiaTerminal-linux-*
+          echo "BIN=$PWD/dist/ArshiaTerminal-linux-$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)" >> "$GITHUB_ENV"
+          grep PRETTY_NAME /etc/os-release; uname -m; id
+      - name: Standalone binary - user mode (non-root)
+        run: node tests/e2e.js "$BIN"
+      - name: Standalone binary - root mode (sudo)
+        run: sudo env EXPECT_ROOT=1 PATH="$PATH" node tests/e2e.js "$BIN"
+      - name: JS bundle on system Node.js 20 - user mode
+        run: node tests/e2e.js node dist/ArshiaTerminal-node.js
+      - name: JS bundle on system Node.js 20 - root mode
+        run: sudo env EXPECT_ROOT=1 PATH="$PATH" node tests/e2e.js "$(command -v node)" dist/ArshiaTerminal-node.js
+
+  containers:
+    name: compat ${{ matrix.name }} (${{ matrix.runner }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        name: [ubuntu-20.04-binary, debian-11-binary, altare-like-bundle, alpine-musl-bundle]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Run
+        run: |
+          set -e
+          chmod +x dist/ArshiaTerminal-linux-*
+          ARCH=$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)
+          APP=$(mktemp -d); chmod 777 "$APP"
+          U="$(id -u):$(id -g)"
+          case "${{ matrix.name }}" in
+            ubuntu-20.04-binary)
+              # Standalone binary in a bare Ubuntu 20.04 image: no Node.js, no npm, no compiler.
+              cp dist/ArshiaTerminal-linux-$ARCH "$APP/ArshiaTerminal"
+              node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/app -v "$APP:/app" -w /app ubuntu:20.04 /app/ArshiaTerminal ;;
+            debian-11-binary)
+              cp dist/ArshiaTerminal-linux-$ARCH "$APP/ArshiaTerminal"
+              node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/app -v "$APP:/app" -w /app debian:11 /app/ArshiaTerminal ;;
+            altare-like-bundle)
+              # Same image family as Altare's Node.js egg (Debian 12, Node 20), random UID with no passwd entry.
+              cp dist/ArshiaTerminal-node.js "$APP/index.js"
+              node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/home/container -v "$APP:/home/container" -w /home/container --entrypoint node ghcr.io/pelican-eggs/yolks:nodejs_20 /home/container/index.js ;;
+            alpine-musl-bundle)
+              # musl libc and NO bash: exercises the musl addon and the POSIX sh fallback.
+              cp dist/ArshiaTerminal-node.js "$APP/index.js"
+              EXPECT_NO_BASH=1 node tests/e2e.js docker run --rm -i --network host --user "$U" -e HOME=/app -v "$APP:/app" -w /app node:20-alpine node /app/index.js ;;
+          esac
+
+  tunnel:
+    name: Quick Tunnel + browser (${{ matrix.runner }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Real Cloudflare Quick Tunnel end-to-end (HTTPS + WSS, kill/recover, cleanup)
+        run: |
+          chmod +x dist/ArshiaTerminal-linux-*
+          BIN=$PWD/dist/ArshiaTerminal-linux-$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)
+          for i in 1 2 3; do node tests/tunnel-e2e.js "$BIN" && exit 0; echo "retry $i (Cloudflare can rate-limit quick tunnels)"; sleep 30; done; exit 1
+      - name: Browser UI test through the public tunnel URL (Playwright / Chromium)
+        run: |
+          mkdir -p /tmp/pw && (cd /tmp/pw && npm init -y >/dev/null && npm i playwright@1.65.2 --no-audit --no-fund >/dev/null)
+          (cd /tmp/pw && npx playwright install --with-deps chromium >/dev/null)
+          BIN=$PWD/dist/ArshiaTerminal-linux-$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)
+          mkdir -p shots
+          for i in 1 2 3; do NODE_PATH=/tmp/pw/node_modules UI_TUNNEL=1 SHOTS_DIR=shots node tests/ui.playwright.js "$BIN" && exit 0; sleep 30; done; exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.runner }}
+          path: shots/
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, containers, tunnel]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        run: |
+          cd dist
+          chmod +x ArshiaTerminal-linux-* ArshiaTerminal-node.js
+          sha256sum ArshiaTerminal-linux-x64 ArshiaTerminal-linux-arm64 ArshiaTerminal-node.js > SHA256SUMS.txt
+          cat SHA256SUMS.txt; ls -la
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          { cat RELEASE_NOTES.md; echo; echo '### SHA-256 checksums'; echo '```'; cat dist/SHA256SUMS.txt; echo '```'; } > notes.md
+          gh release create "$TAG" --title "ArshiaTerminal $TAG" --notes-file notes.md \
+            dist/ArshiaTerminal-linux-x64 dist/ArshiaTerminal-linux-arm64 dist/ArshiaTerminal-node.js dist/SHA256SUMS.txt

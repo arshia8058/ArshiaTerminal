@@ -1,0 +1,31 @@
+{
+  "name": "arshiaterminal",
+  "version": "1.0.0",
+  "description": "Self-hosted web terminal: a genuine Linux PTY in your browser over a Cloudflare Quick Tunnel.",
+  "main": "src/main.js",
+  "bin": { "arshiaterminal": "src/main.js" },
+  "scripts": {
+    "start": "node src/main.js",
+    "build:assets": "node scripts/build-assets.js",
+    "build:bundle": "node scripts/build-bundle.js",
+    "build:sea": "node scripts/build-sea.js",
+    "build": "node scripts/build-assets.js && node scripts/build-bundle.js && node scripts/build-sea.js",
+    "test": "node tests/run-all.js"
+  },
+  "engines": { "node": ">=18" },
+  "os": ["linux"],
+  "license": "MIT",
+  "author": "arshia8058",
+  "repository": { "type": "git", "url": "https://github.com/arshia8058/ArshiaTerminal.git" },
+  "dependencies": {
+    "node-pty": "1.1.0",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-web-links": "0.12.0",
+    "@xterm/xterm": "6.0.0",
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6"
+  }
+}

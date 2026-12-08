@@ -1,0 +1,288 @@
+<p align="center"><img src="public/assets/logo.svg" width="84" alt="ArshiaTerminal logo"></p>
+
+<h1 align="center">ArshiaTerminal</h1>
+
+<p align="center"><b>A genuine Linux terminal in your browser — upload one file, run it, get an HTTPS link.</b><br>
+Real PTY shell · Cloudflare Quick Tunnel · password login · mobile-friendly · no domain, no Docker, no relay server.</p>
+
+<p align="center">
+<a href="https://github.com/arshia8058/ArshiaTerminal/releases/latest">Download</a> ·
+<a href="#quick-start-for-beginners">Quick start</a> ·
+<a href="#altare-deployment-guide">Altare guide</a> ·
+<a href="#security-warnings">Security</a>
+</p>
+
+---
+
+ArshiaTerminal is a self-hosted web terminal inspired by [sshx](https://github.com/ekzhang/sshx), with a different deployment model:
+you put **one executable** on your own Linux server (or a Node.js host such as Altare), run it, and it prints a public
+`https://….trycloudflare.com` URL. Open that URL on your phone or computer, enter the password from the console, and you
+are in a **real interactive shell on that server** — `bash` when available, POSIX `sh` otherwise. Nothing is simulated.
+
+## Screenshots
+
+| Login | Terminal | Status panel |
+|---|---|---|
+| ![Login page](docs/screenshots/login.png) | ![Terminal](docs/screenshots/terminal-desktop.png) | ![Status panel](docs/screenshots/status-panel.png) |
+
+| Mobile login | Mobile terminal with extra keys |
+|---|---|
+| <img src="docs/screenshots/mobile-login.png" width="260" alt="Mobile login"> | <img src="docs/screenshots/mobile-terminal.png" width="260" alt="Mobile terminal"> |
+
+*Real screenshots taken by the Playwright test suite (`tests/ui.playwright.js`); the status-panel shot was taken through a live Cloudflare Quick Tunnel.*
+
+## Features
+
+- **Genuine terminal** — [node-pty](https://github.com/microsoft/node-pty) pseudo-terminal + [xterm.js](https://xtermjs.org) over an authenticated WebSocket. Real stdin/stdout/stderr, ANSI/256/true colour, arrow keys, Tab completion, Ctrl+C / Ctrl+D, `vim`, `htop`, `top`, etc.
+- **Root and user modes** — the shell runs with exactly the UID the program was started with. UID 0 → real root shell (clearly flagged). Anything else → that user's permissions. Never escalates, never fakes.
+- **Automatic Cloudflare Quick Tunnel** — finds `cloudflared`, or downloads the official binary for x86_64/ARM64 and **verifies its SHA-256** against Cloudflare's published checksums. The URL is printed **only after an HTTPS request through it has reached this process**. Auto-restart with back-off if the tunnel dies; health checks every minute.
+- **Security** — 24-character random password (~139 bits) from `crypto.randomBytes`, scrypt hashing, HttpOnly + SameSite=Strict (+ Secure over HTTPS) session cookies, idle/absolute expiry, per-IP + global brute-force lockout, Origin checks on login and WebSocket, strict CSP, no directory listing, password never written to the shell environment.
+- **Multiple sessions & reconnect** — several terminals in tabs; refresh the page or lose the network and you re-attach to the *same* shell with its scrollback.
+- **Startup diagnostics** — checks process spawning, executable files, shells, `/dev/ptmx`, a real PTY round-trip, port binding and outbound network, and reports the exact limitation instead of starting a fake terminal.
+- **Mobile-first dark UI** — black/charcoal with neon-green accents, extra-keys bar (Esc, Tab, Ctrl, Alt, arrows, ^C) on touch devices, status panel with distro, kernel, architecture, user, mode, tunnel and terminal status.
+- **Lightweight** — ~50 MB RSS for the standalone binary with two shells open; one extra process (`cloudflared`); starts in well under a second.
+
+## Downloads
+
+From the [latest release](https://github.com/arshia8058/ArshiaTerminal/releases/latest):
+
+| File | What it is | Needs |
+|---|---|---|
+| `ArshiaTerminal-linux-x64` | Standalone executable for x86_64 (Node.js runtime + app + PTY addon inside) | Linux x86_64, glibc ≥ 2.28 (Ubuntu 20.04+, Debian 10+) |
+| `ArshiaTerminal-linux-arm64` | Standalone executable for ARM64 / aarch64 | Linux ARM64, glibc ≥ 2.28 |
+| `ArshiaTerminal-node.js` | Single JavaScript file for **Node.js hosting panels** (Altare, Pterodactyl, …) — app, UI and PTY addons for x64/arm64 × glibc/musl embedded | Node.js ≥ 18 on Linux x64/arm64 (glibc or musl/Alpine) |
+| `SHA256SUMS.txt` | Checksums of the files above | — |
+
+Neither option needs npm, a compiler or internet access to npm. Internet access *is* needed for the tunnel (and once to download `cloudflared` if it isn't installed).
+
+## Quick start (for beginners)
+
+On your Linux server (SSH, VPS console, …):
+
+```bash
+# 1. Download (pick x64 or arm64 — `uname -m` says x86_64 or aarch64)
+curl -fLo ArshiaTerminal https://github.com/arshia8058/ArshiaTerminal/releases/latest/download/ArshiaTerminal-linux-x64
+# 2. Make it executable
+chmod +x ArshiaTerminal
+# 3. Run it
+./ArshiaTerminal
+```
+
+You will see:
+
+```text
+ArshiaTerminal v1.0.0
+
+Initializing application...
+Detecting Linux environment...
+Detecting CPU architecture...
+Checking shell availability...
+Initializing terminal service...
+Initializing authentication...
+Starting Cloudflare Quick Tunnel...
+
+Terminal is ready!
+
+URL: https://example-words-here.trycloudflare.com
+
+Password: AbCdEf-GhJkLm-NpQrSt-UvWxYz
+Authentication: ENABLED
+Terminal: ONLINE (USER mode, ubuntu)
+Tunnel: ONLINE
+```
+
+4. Open the URL on any device, type the password, and you have a shell. Press **Ctrl+C** in the console to stop everything.
+
+> Tip: to keep it running after you close SSH, use `tmux`/`screen`, or `nohup ./ArshiaTerminal > arshia.log 2>&1 &` (the password is then in `arshia.log` — delete the file when done).
+
+## Altare deployment guide
+
+[Altare](https://altare.gg) Node.js apps run `node /home/container/<MAIN_FILE>` (default `index.js`) inside a Debian 12 container as an unprivileged user. Use the **JS file**:
+
+1. Create a **Node.js** app (the free tier is enough).
+2. Download `ArshiaTerminal-node.js` from the release and **upload it in Files**, renamed to **`index.js`** (or keep the name and set the *Main file* startup variable to `ArshiaTerminal-node.js`).
+3. Make sure there is **no `package.json`** in the app folder (the startup command would run `npm install`; it's harmless but slow).
+4. Press **Start**. The console shows the diagnostics, then `Terminal is ready!`, the URL and the password.
+5. Open the URL and log in. The terminal runs as the container's user (non-root) in `/home/container`.
+
+Console commands (type into the panel's command box): `status`, `url`, `rotate-password`, `restart-tunnel`, `stop`.
+
+Alternative: upload `ArshiaTerminal-linux-x64`, set permissions to **755** in the file manager, and create an `index.js` containing
+`require('child_process').spawn('./ArshiaTerminal-linux-x64', { stdio: 'inherit' }).on('exit', (c) => process.exit(c));`.
+
+What we measured on a real Altare free Node.js app (Singapore, 2026-12-08) — see [Testing status](#testing-status) for what was and wasn't run there:
+Node 20.20.2, x86_64, Debian 12 (glibc 2.36), UID 988 with no `/etc/passwd` entry (handled), `/dev/ptmx` + `/dev/pts` present,
+`bash`/`sh` present, executing files allowed in `/home/container` and `/tmp` (a 100 MB tmpfs — ArshiaTerminal stores `cloudflared` next to the app instead),
+loopback port binding allowed, outbound DNS/HTTPS and Cloudflare edge port 7844 reachable.
+
+## Startup options
+
+```text
+./ArshiaTerminal [options]
+  --port <n>              Local port (default 7681, falls back to a free port if busy)
+  --host <addr>           Bind address (default 127.0.0.1: only reachable through the tunnel)
+  --no-tunnel             Don't start the tunnel (local/LAN use; combine with --host 0.0.0.0)
+  --tunnel-protocol <p>   auto | http2 | quic (default auto; falls back to http2 after 2 failures)
+  --shell <path>          Shell to run (default: bash, then sh/dash/ash/busybox)
+  --max-sessions <n>      Concurrent terminals (default 4)
+  --session-hours <n>     Login lifetime (default 12 h; idle timeout 2 h)
+  --data-dir <dir>        Where cloudflared and the extracted PTY addon are kept
+  --diagnose              Print environment diagnostics and exit
+  --selftest              Open a real PTY + start the web server, then exit 0/1
+  --debug, -v/--version, -h/--help
+```
+
+Environment variables: `ARSHIA_PASSWORD` (fixed password, ≥ 12 chars), `ARSHIA_PORT`, `ARSHIA_HOST`, `ARSHIA_SHELL`, `ARSHIA_DATA_DIR`,
+`ARSHIA_NO_TUNNEL=1`, `ARSHIA_TUNNEL_PROTOCOL`, `ARSHIA_MAX_SESSIONS`, `ARSHIA_CLOUDFLARED` (path to your own cloudflared).
+
+## Root mode
+
+ArshiaTerminal reads the **real and effective UID** of its own process at startup:
+
+- **UID 0 (root)** → the web terminal is a genuine **root shell**. The console prints a red `WARNING: ROOT MODE`, the UI shows a red **ROOT** badge and a warning in the status panel. Child processes keep root privileges.
+- **Any other UID** → a normal shell with that user's permissions. `sudo` works only if that user could already use `sudo`.
+
+It never calls `sudo`, `su`, setuid helpers or capabilities, and never reports root when it isn't root.
+
+> ⚠️ **Exposing a root terminal on the internet gives anyone who logs in complete control of the server** — files, users, network, everything. Prefer running as a regular user. If you need root, keep the password secret, keep sessions short, and stop the program when you're done.
+
+## Authentication
+
+- On every start a new **24-character random password** is generated with a CSPRNG (rejection sampling, ~139 bits) and printed to the console once. Only an **scrypt** hash (N=2¹⁵, r=8, random salt) is kept in memory; comparison is constant-time.
+- Set `ARSHIA_PASSWORD` to use your own (≥ 12 characters). It is removed from the process environment and never passed to shells or `cloudflared`.
+- Logging in creates a random 256-bit session token in an **HttpOnly, SameSite=Strict** cookie (**Secure** when served over HTTPS, i.e. via the tunnel). Only its SHA-256 is stored. Sessions expire after **2 h idle / 12 h total**; logout or `rotate-password` invalidates them and **closes their live terminal connections** immediately.
+- **Brute force:** 5 free attempts per IP, then lockouts of 30 s doubling up to 1 h; plus a global cap of 50 failures per 15 min. Every failure waits 400–700 ms.
+- **WebSocket** upgrades require a valid session cookie *and* a same-origin `Origin` header (prevents cross-site WebSocket hijacking). Login also requires a same-origin `Origin` and a JSON body.
+- Headers: strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, HSTS over HTTPS, `noindex`.
+
+## How Cloudflare Quick Tunnel works here
+
+[Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) give a free random `*.trycloudflare.com` HTTPS address without an account, token or domain. ArshiaTerminal:
+
+1. Uses `cloudflared` from `ARSHIA_CLOUDFLARED` or `PATH`, a previously downloaded copy, or downloads the latest official release from `github.com/cloudflare/cloudflared` for your CPU (amd64/arm64). The SHA-256 must match **both** the checksum in Cloudflare's release notes and GitHub's asset digest; if the GitHub API is unreachable, a pinned release (2026.12.0) with built-in checksums is used. A mismatch aborts — an unverified binary is never run.
+2. Runs `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>` (the web server listens on loopback only).
+3. Reads the assigned URL, then requests a secret random path through the public URL; only when that request reaches this process is the tunnel reported **ONLINE**.
+4. Re-checks every 60 s; after 3 failed checks, or if `cloudflared` exits, it restarts it with exponential back-off (longer if Cloudflare rate-limits). **A restart gives a new URL**, which is printed to the console.
+5. On exit (Ctrl+C, SIGTERM, `stop`) it terminates `cloudflared` and every shell.
+
+Traffic: browser ⇄ Cloudflare edge (HTTPS) ⇄ outbound connection from `cloudflared` ⇄ `127.0.0.1`. No inbound port needs to be opened. Cloudflare can see the traffic it proxies, as with any Cloudflare-proxied site. Quick Tunnels are meant for testing and personal use and have no uptime guarantee.
+
+## Architecture
+
+```text
+src/
+├── main.js                startup sequence, console output, signals, console commands
+├── system/detect.js       distro, kernel, arch, libc, real UID/user, shells
+├── system/diagnostics.js  spawn / exec / PTY round-trip / bind / network checks
+├── terminal/manager.js    node-pty sessions, scrollback ring buffer, reconnect, cleanup
+├── terminal/native.js     loads pty.node (embedded in bundles, extracted + dlopen'ed)
+├── auth/                  password (scrypt), sessions, brute-force limiter
+├── server/                HTTP routes, WebSocket, security headers, static assets
+├── tunnel/cloudflared.js  locate / download / verify cloudflared
+├── tunnel/quick-tunnel.js run, verify, health-check and restart the Quick Tunnel
+└── utils/                 config, logging, paths, HTTPS helpers
+public/                    index.html, css/app.css, js/app.js, assets/logo.svg
+scripts/                   build-bundle.js, build-sea.js, collect-native.js, build-native-docker.sh, fetch-node.sh
+tests/                     e2e.js, tunnel-e2e.js, ui.playwright.js
+```
+
+The tunnel layer is isolated in `src/tunnel/`, so named tunnels with custom domains can be added later without touching the terminal or auth code.
+
+### How the standalone executable is built (and the native-addon problem)
+
+`node-pty` contains a C++ addon (`pty.node`) that packaging tools can't simply bundle. ArshiaTerminal handles it explicitly:
+
+1. CI compiles `pty.node` in **Debian 11 (glibc 2.31)** and **Alpine (musl)** containers on x86_64 and ARM64 runners — old glibc keeps the binary portable.
+2. `esbuild` bundles the app, `ws`, node-pty's JS and the web UI into one file, and embeds all four `pty.node` builds (base64).
+3. At runtime the matching addon is written to the data directory (next to the program, or `~/.cache/arshiaterminal`, or `/tmp`, whichever allows executing files) and loaded with `process.dlopen` — checksummed, re-used on later starts.
+4. The standalone binaries are an official **Node.js 22** binary (downloaded from nodejs.org, SHA-256 verified) with the bundle injected via [Node SEA](https://nodejs.org/api/single-executable-applications.html) + `postject`, then stripped.
+
+Build locally (Linux, Node 22, C++ toolchain): `npm ci && node scripts/collect-native.js && npm run build:bundle && npm run build:sea`.
+
+## Supported systems
+
+| | Status |
+|---|---|
+| Ubuntu 22.04 / 24.04, x86_64 and ARM64 | Primary target — tested in CI (see below) |
+| Ubuntu 20.04, Debian 11/12, other glibc ≥ 2.28 distros | Standalone binary tested on Ubuntu 20.04 and Debian 11 containers in CI |
+| Alpine / musl | `ArshiaTerminal-node.js` (needs Node.js) — tested in CI; the standalone binaries are glibc-only |
+| Node.js hosting panels (Altare, Pterodactyl eggs) | `ArshiaTerminal-node.js` — see [Testing status](#testing-status) |
+| 32-bit, macOS, Windows | Not supported |
+
+## Testing status
+
+Everything marked *tested* was executed against the real program (no mocks). Test sources are in `tests/`; CI runs them on every push (see the Actions tab).
+
+**Tested**
+
+- Real PTY shell: command execution, real `/dev/pts/N`, `TERM=xterm-256color`, ANSI colours, resize (`stty size` follows the browser), interactive stdin (`cat`), Ctrl+C, Ctrl+D, Tab completion, arrow-key history, multiple concurrent sessions, session limit, reconnect with scrollback and preserved shell state, logout closing live sockets, graceful shutdown killing every shell — `tests/e2e.js` (47 checks).
+- **User mode** (non-root) and **root mode** (`sudo`, UID 0): shell UID equals process UID, root can write `/root`, user can't.
+- Security: unauthenticated / forged-cookie / cross-origin WebSockets rejected, login without/with foreign Origin rejected, brute-force lockout (HTTP 429), no directory listing, path traversal, CSP without violations, password absent from served files and shell environment.
+- **Real Cloudflare Quick Tunnel**: download + SHA-256 verification of cloudflared, URL announced only after verification, login + shell over HTTPS/WSS through `trycloudflare.com`, Secure cookie + HSTS over the tunnel, anonymous WSS rejected through the tunnel, `cloudflared` killed → automatic restart with a new working URL, `cloudflared` terminated on shutdown — `tests/tunnel-e2e.js`.
+- **Browser** (Playwright/Chromium, desktop and Pixel 7 emulation), locally and through a live tunnel: login, show/hide password, wrong-password error, typing, colours, status panel, resize, refresh → same session, tabs, logout, mobile extra keys (^C, Ctrl modifier) — `tests/ui.playwright.js`.
+- Environments: Debian 13 ARM64 (development sandbox, root + non-root, source/bundle/binary); GitHub Actions: Ubuntu 22.04 & 24.04 on x86_64 and ARM64 (binary + bundle, root + non-root), Ubuntu 20.04 & Debian 11 containers (binary, no Node.js installed), Altare-like container (Pelican `yolks:nodejs_20`, random UID without passwd entry, bundle), Alpine/musl without bash (bundle, POSIX `sh` fallback), tunnel + browser tests on x86_64 and ARM64.
+
+**Partially tested**
+
+- **Altare**: environment capabilities were probed on a real Altare free Node.js app (results above), and the Altare image is emulated in CI. Results of running the release itself on Altare are recorded in the release notes.
+- Mobile: Chromium mobile emulation only — not a physical Android/iOS device.
+- Resource usage: memory measured (≈ 50 MB RSS, binary, 2 shells; ≈ 15 MB for the JS file on an existing Node.js); no long-running load test.
+
+**Untested**
+
+- Long uptimes (days), Cloudflare-side outages, very slow links.
+- Firefox and Safari (only Chromium was automated).
+- Kernels/containers with seccomp or AppArmor profiles that block `forkpty` (diagnostics will report it, but no such host was available).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `Permission denied` when starting | `chmod +x ArshiaTerminal` (on panels: set permissions to 755). If it still fails, the filesystem is `noexec` — move it elsewhere or use `ArshiaTerminal-node.js`. |
+| `PTY devices: FAIL` / `PTY session: FAIL` | The host doesn't provide pseudo-terminals (`/dev/ptmx`/`/dev/pts` missing or blocked). ArshiaTerminal deliberately refuses to fake a terminal; use another host or ask the provider. |
+| `No embedded pty.node for linux-…` | Unsupported platform (only x64/arm64, glibc/musl). |
+| `GLIBC_2.xx not found` | The standalone binary needs glibc ≥ 2.28. Use `ArshiaTerminal-node.js` with a Node.js you have. |
+| Tunnel stays OFFLINE | Run `--diagnose`. Outbound HTTPS (443) to `api.trycloudflare.com` and port 7844 to the Cloudflare edge must be allowed. Try `--tunnel-protocol http2` if UDP is blocked. A `429` means Cloudflare is rate-limiting Quick Tunnels from your IP — it retries with back-off. |
+| `cloudflared checksum mismatch` | The download was corrupted or tampered with; it was not executed. Retry, or install cloudflared yourself and set `ARSHIA_CLOUDFLARED`. |
+| URL changed | Quick Tunnels get a new address whenever cloudflared restarts. The new URL is printed; type `url` in the console to see it. |
+| "Too many failed attempts" | Wait for the lockout (shown in seconds) or restart the program. |
+| Port already in use | Without `--port` a free port is chosen automatically; with `--port` pick another. |
+| Prompt shows `I have no name!` | Your UID has no `/etc/passwd` entry (normal on Pterodactyl/Altare). Harmless. |
+| Stuck after closing the browser | Nothing to do — shells keep running and you re-attach on the next visit; shells with no browser attached for 30 min are closed. |
+
+## Security warnings
+
+- **This program gives a full shell on your server to anyone who has the URL and the password.** Treat the password like an SSH key. Rotate it with the `rotate-password` console command.
+- **The terminal is not sandboxed or isolated.** Commands run directly on the host with the program's privileges.
+- The password is printed to the console/stdout. On hosting panels the console log may be stored and visible to anyone with panel access.
+- Running as root is dangerous; prefer an unprivileged user.
+- Quick Tunnel URLs are random but public; they are not a security boundary — the password is.
+- Stop the program when you don't need it.
+
+## Known limitations
+
+- Quick Tunnel URLs change on every restart; no fixed address in v1.0 (custom domains are on the roadmap).
+- Passwords and sessions are in memory: restarting the program logs everyone out and generates a new password (unless `ARSHIA_PASSWORD` is set).
+- Terminals are shared by all logged-in browsers (single-user design; no per-user accounts).
+- The standalone binaries are ~100 MB because they contain the Node.js runtime.
+- No file upload/download UI, no session recording, no 2FA yet.
+
+## Roadmap
+
+- Named Cloudflare Tunnels with a custom domain (API token / `cloudflared` login)
+- TOTP two-factor authentication and optional persistent password hash
+- File transfer panel; shareable read-only sessions
+- Systemd service installer; auto-update check
+- Firefox/Safari/real-device CI coverage
+
+## Development
+
+```bash
+npm ci                  # needs a C++ toolchain for node-pty
+npm start -- --no-tunnel
+node tests/e2e.js       # end-to-end test against the source tree
+```
+
+## License
+
+[MIT](LICENSE) © 2026 arshia8058. Bundles [node-pty](https://github.com/microsoft/node-pty) (MIT), [xterm.js](https://github.com/xtermjs/xterm.js) (MIT), [ws](https://github.com/websockets/ws) (MIT); downloads [cloudflared](https://github.com/cloudflare/cloudflared) (Apache-2.0) at runtime. Not affiliated with Cloudflare or Altare.

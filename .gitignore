@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/*
+!build/README.md
+.arshiaterminal/
+*.log
+*.tgz
+*.blob
+.env
+.env.*
+.DS_Store
+coverage/
+test-results/

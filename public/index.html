@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0a0b0d">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ArshiaTerminal</title>
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main id="login" class="view login" hidden>
+    <form id="login-form" class="card" autocomplete="on">
+      <div class="brand">
+        <img src="/assets/logo.svg" alt="" width="56" height="56">
+        <div>
+          <h1>Arshia<span>Terminal</span></h1>
+          <p class="muted">Secure access to your server's shell</p>
+        </div>
+      </div>
+      <label for="password">Password</label>
+      <div class="pw">
+        <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required autofocus>
+        <button type="button" id="pw-toggle" class="ghost" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button type="submit" id="login-btn" class="primary">Log in</button>
+      <p class="muted small">The password is printed in the console where ArshiaTerminal is running.</p>
+    </form>
+  </main>
+
+  <main id="app" class="view app" hidden>
+    <header class="bar">
+      <img src="/assets/logo.svg" alt="ArshiaTerminal" class="logo" width="26" height="26">
+      <nav id="tabs" class="tabs" aria-label="Terminal sessions"></nav>
+      <button id="new-tab" class="icon" title="New terminal" aria-label="New terminal">+</button>
+      <span id="conn" class="conn" title="Connection status"><i></i><b>Connecting</b></span>
+      <span id="who" class="who" title="Current user and privilege level"></span>
+      <button id="menu-btn" class="icon" title="Menu" aria-label="Menu" aria-expanded="false">&#8942;</button>
+    </header>
+    <div id="menu" class="menu" hidden>
+      <button data-act="status">Status</button>
+      <button data-act="clear">Clear terminal</button>
+      <button data-act="reconnect">Reconnect</button>
+      <button data-act="keys">Toggle extra keys</button>
+      <button data-act="close">Close this terminal</button>
+      <button data-act="logout" class="danger">Log out</button>
+    </div>
+    <section id="status" class="status" hidden aria-label="Status">
+      <div class="status-head"><h2>Status</h2><button id="status-close" class="icon" aria-label="Close status">&times;</button></div>
+      <dl id="status-list"></dl>
+      <p id="root-warn" class="warn" hidden>ROOT MODE: this terminal has full control of the server.</p>
+    </section>
+    <div id="terms" class="terms"></div>
+    <div id="keys" class="keys" hidden>
+      <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="ctrl" class="mod">Ctrl</button><button data-k="alt" class="mod">Alt</button>
+      <button data-k="up">&#8593;</button><button data-k="down">&#8595;</button><button data-k="left">&#8592;</button><button data-k="right">&#8594;</button>
+      <button data-k="|">|</button><button data-k="~">~</button><button data-k="/">/</button><button data-k="-">-</button><button data-k="ctrlc">^C</button>
+    </div>
+  </main>
+
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/vendor/addon-web-links.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
